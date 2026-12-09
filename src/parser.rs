@@ -47,7 +47,11 @@ fn decode_encoding(bytes: &[u8]) -> Result<Cow<'_, str>, Error> {
     let end = bytes.iter().rposition(|&b| b != 0x1a).map_or(0, |i| i + 1);
     let bytes = &bytes[..end];
     // Legacy headers may contain non-UTF8 names; numeric data are ASCII.
-    Ok(String::from_utf8_lossy(bytes))
+    // Checking for valid UTF-8 first is much faster than the lossy decoder.
+    Ok(match std::str::from_utf8(bytes) {
+        Ok(text) => Cow::Borrowed(text),
+        Err(_) => String::from_utf8_lossy(bytes),
+    })
 }
 
 /// Normalize an axis label for comparison: lowercase, without whitespace,
