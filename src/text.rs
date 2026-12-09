@@ -214,12 +214,13 @@ pub(crate) fn parse_gsas(bytes: &[u8], index: usize) -> Result<ParsedPattern, Er
                     }
                 }
             } else {
-                // Uncompressed STD records reserve the first two characters
-                // of each 8-character field. Do not mistake a repeat count
-                // for an intensity; compressed STD is outside the reference
-                // reader's supported layouts and is explicitly rejected.
-                if line.is_ascii() && line.len() >= 8 && line.len() % 8 == 0 {
-                    let chunks: Vec<&[u8]> = line.as_bytes().chunks(8).collect();
+                // STD records hold (I2,F6.0) fields: the number of counters,
+                // then the intensity. The counter number does not change the
+                // intensity and can touch it, so read the fields by position.
+                // Trailing blanks only pad the final record to 80 columns.
+                let record = line.trim_end();
+                if record.is_ascii() && record.len() >= 8 && record.len() % 8 == 0 {
+                    let chunks: Vec<&[u8]> = record.as_bytes().chunks(8).collect();
                     let positional = chunks.iter().all(|p| {
                         let prefix = std::str::from_utf8(&p[..2]).unwrap().trim();
                         let value = std::str::from_utf8(&p[2..]).unwrap().trim();
@@ -229,12 +230,6 @@ pub(crate) fn parse_gsas(bytes: &[u8], index: usize) -> Result<ParsedPattern, Er
                     });
                     if positional {
                         for chunk in chunks {
-                            let repeat = std::str::from_utf8(&chunk[..2]).unwrap().trim();
-                            if !repeat.is_empty() && repeat != "0" && repeat != "1" {
-                                return Err(Error::parse(
-                                    "GSAS STD: compressed repeat-count records are unsupported",
-                                ));
-                            }
                             values.push(number(std::str::from_utf8(&chunk[2..]).unwrap().trim())?);
                         }
                         continue;

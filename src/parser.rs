@@ -11,7 +11,18 @@ pub(crate) struct ParsedPattern {
 }
 
 /// Decode vendor text, including Windows UTF-16 exports identified by a BOM.
+/// Text whose first line ends with a CR alone, as classic Mac OS text does,
+/// has every line end rewritten as LF.
 pub(crate) fn decode(bytes: &[u8]) -> Result<Cow<'_, str>, Error> {
+    let text = decode_encoding(bytes)?;
+    let first_line = text.split('\n').next().unwrap_or_default();
+    if first_line.trim_end_matches('\r').contains('\r') {
+        return Ok(Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n")));
+    }
+    Ok(text)
+}
+
+fn decode_encoding(bytes: &[u8]) -> Result<Cow<'_, str>, Error> {
     if bytes.starts_with(b"\xff\xfe") || bytes.starts_with(b"\xfe\xff") {
         if !bytes.len().is_multiple_of(2) {
             return Err(Error::parse("truncated UTF-16 text"));
@@ -32,6 +43,9 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Cow<'_, str>, Error> {
             .map_err(|_| Error::parse("invalid UTF-16 text"));
     }
     let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    // DOS text can end with Ctrl-Z, an end-of-file marker that is never data.
+    let end = bytes.iter().rposition(|&b| b != 0x1a).map_or(0, |i| i + 1);
+    let bytes = &bytes[..end];
     // Legacy headers may contain non-UTF8 names; numeric data are ASCII.
     Ok(String::from_utf8_lossy(bytes))
 }

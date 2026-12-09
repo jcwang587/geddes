@@ -15,45 +15,64 @@ fn assert_xy(bytes: &[u8], name: &str, x: &[f64], y: &[f64]) {
     }
 }
 
+const TEXT_PROFILES: &[(&str, &[u8])] = &[
+    ("profile.xy", include_bytes!("data/formats/text/profile.xy")),
+    (
+        "profile.csv",
+        include_bytes!("data/formats/text/profile.csv"),
+    ),
+    (
+        "profile.fxye",
+        include_bytes!("data/formats/text/profile.fxye"),
+    ),
+    (
+        "profile.gsas",
+        include_bytes!("data/formats/text/profile.gsas"),
+    ),
+    (
+        "profile_esd.gsas",
+        include_bytes!("data/formats/text/profile_esd.gsas"),
+    ),
+    (
+        "profile.ras",
+        include_bytes!("data/formats/text/profile.ras"),
+    ),
+    (
+        "profile.uxd",
+        include_bytes!("data/formats/text/profile.uxd"),
+    ),
+    (
+        "profile.chi",
+        include_bytes!("data/formats/text/profile.chi"),
+    ),
+    (
+        "profile.cif",
+        include_bytes!("data/formats/text/profile.cif"),
+    ),
+];
+
 #[test]
 fn same_profile_across_all_text_formats() {
-    let fixtures: &[(&str, &[u8])] = &[
-        ("profile.xy", include_bytes!("data/formats/text/profile.xy")),
-        (
-            "profile.csv",
-            include_bytes!("data/formats/text/profile.csv"),
-        ),
-        (
-            "profile.fxye",
-            include_bytes!("data/formats/text/profile.fxye"),
-        ),
-        (
-            "profile.gsas",
-            include_bytes!("data/formats/text/profile.gsas"),
-        ),
-        (
-            "profile_esd.gsas",
-            include_bytes!("data/formats/text/profile_esd.gsas"),
-        ),
-        (
-            "profile.ras",
-            include_bytes!("data/formats/text/profile.ras"),
-        ),
-        (
-            "profile.uxd",
-            include_bytes!("data/formats/text/profile.uxd"),
-        ),
-        (
-            "profile.chi",
-            include_bytes!("data/formats/text/profile.chi"),
-        ),
-        (
-            "profile.cif",
-            include_bytes!("data/formats/text/profile.cif"),
-        ),
-    ];
-    for (name, bytes) in fixtures {
+    for (name, bytes) in TEXT_PROFILES {
         assert_xy(bytes, name, X, Y);
+    }
+}
+
+#[test]
+fn text_formats_accept_lone_cr_line_ends() {
+    // Classic Mac OS text ends each line with a CR alone.
+    for (name, bytes) in TEXT_PROFILES {
+        let text = std::str::from_utf8(bytes).unwrap();
+        let cr = text.replace("\r\n", "\n").replace('\n', "\r");
+        assert_xy(cr.as_bytes(), name, X, Y);
+    }
+    // Without a header line, the rows must not merge into one point, and a
+    // final LF does not change the convention.
+    for rows in [
+        "10 4\r10.125 81\r10.25 144\r",
+        "10 4\r10.125 81\r10.25 144\n",
+    ] {
+        assert_xy(rows.as_bytes(), "pattern.xy", &X[..3], &Y[..3]);
     }
 }
 
@@ -149,6 +168,39 @@ fn gsas_esd_padding_and_short_final_record() {
     assert_xy(text.as_bytes(), "profile.raw", &X[..3], &Y[..3]);
     let text = "BANK 1 2 1 CONST 1000 12.5 ESD\n     4.0     2.0    81.0     0.0\n";
     assert_xy(text.as_bytes(), "profile.gsas", &X[..2], &Y[..2]);
+}
+
+#[test]
+fn gsas_std_counter_numbers_do_not_change_intensities() {
+    // STD fields are (I2,F6.0): a number of counters, then the intensity.
+    // The counter number can touch a six-digit intensity, and the final
+    // record can be padded with blanks to 80 columns.
+    let field = |counters: &str, intensity: &str| format!("{counters:>2}{intensity:>6}");
+    let first: String = [
+        ("3", "4"),
+        ("3", "81"),
+        ("3", "144"),
+        ("3", "9"),
+        ("3", "1"),
+        ("20", "123456"),
+        ("1", "0"),
+        ("", "7"),
+        ("0", "16"),
+        ("12", "25"),
+    ]
+    .iter()
+    .map(|(n, v)| field(n, v))
+    .collect();
+    let last = format!("{}{:<72}", field("2", "36"), "");
+    assert_eq!((first.len(), last.len()), (80, 80));
+    let text = format!("BANK 1 11 2 CONST 1000 12.5 0 0 STD\n{first}\n{last}\n");
+    let p = read_bytes(text, "profile.gsas").unwrap();
+    assert_eq!(
+        p.y,
+        [4.0, 81.0, 144.0, 9.0, 1.0, 123456.0, 0.0, 7.0, 16.0, 25.0, 36.0]
+    );
+    let x: Vec<f64> = (0..11).map(|i| 10.0 + 0.125 * i as f64).collect();
+    assert_eq!(p.x, x);
 }
 
 #[test]
@@ -265,6 +317,16 @@ fn ras_rejects_rocking_curves_count_mismatch_and_unclosed_blocks() {
     )
     .is_err());
     assert!(read_bytes(b"*RAS_DATA_START\n*RAS_INT_END\n", "profile.ras").is_err());
+}
+
+#[test]
+fn text_formats_ignore_a_trailing_dos_end_of_file_marker() {
+    // DOS text can end with Ctrl-Z, an end-of-file marker that is never data.
+    for (name, bytes) in TEXT_PROFILES {
+        for marker in [&b"\x1a"[..], b"\x1a\x1a\x1a"] {
+            assert_xy(&[bytes, marker].concat(), name, X, Y);
+        }
+    }
 }
 
 #[test]
