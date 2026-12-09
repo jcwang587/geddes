@@ -502,25 +502,31 @@ pub(crate) fn parse_chi(bytes: &[u8]) -> Result<ParsedPattern, Error> {
 }
 
 #[derive(Debug)]
-struct CifToken {
-    value: String,
+struct CifToken<'a> {
+    value: &'a str,
     quoted: bool,
 }
 
-impl CifToken {
+impl CifToken<'_> {
     fn is_control(&self) -> bool {
         if self.quoted {
             return false;
         }
-        let s = self.value.to_ascii_lowercase();
-        s.starts_with('_')
-            || s.starts_with("data_")
-            || s.starts_with("save_")
-            || matches!(s.as_str(), "loop_" | "stop_" | "global_")
+        let starts = |prefix: &str| {
+            self.value
+                .get(..prefix.len())
+                .is_some_and(|s| s.eq_ignore_ascii_case(prefix))
+        };
+        starts("_")
+            || starts("data_")
+            || starts("save_")
+            || ["loop_", "stop_", "global_"]
+                .iter()
+                .any(|k| self.value.eq_ignore_ascii_case(k))
     }
 }
 
-fn cif_tokens(text: &str) -> Result<Vec<CifToken>, Error> {
+fn cif_tokens(text: &str) -> Result<Vec<CifToken<'_>>, Error> {
     let bytes = text.as_bytes();
     let mut tokens = Vec::new();
     let mut i = 0;
@@ -545,7 +551,7 @@ fn cif_tokens(text: &str) -> Result<Vec<CifToken>, Error> {
                 return Err(Error::parse("pdCIF: unterminated semicolon text field"));
             }
             tokens.push(CifToken {
-                value: text[start..i].to_owned(),
+                value: &text[start..i],
                 quoted: true,
             });
             i += 1;
@@ -566,7 +572,7 @@ fn cif_tokens(text: &str) -> Result<Vec<CifToken>, Error> {
                 return Err(Error::parse("pdCIF: unterminated quoted value"));
             }
             tokens.push(CifToken {
-                value: text[start..i].to_owned(),
+                value: &text[start..i],
                 quoted: true,
             });
             i += 1;
@@ -576,7 +582,7 @@ fn cif_tokens(text: &str) -> Result<Vec<CifToken>, Error> {
                 i += 1;
             }
             tokens.push(CifToken {
-                value: text[start..i].to_owned(),
+                value: &text[start..i],
                 quoted: false,
             });
         }
@@ -601,16 +607,20 @@ fn cif_number(token: &str) -> Result<f64, Error> {
 }
 
 #[derive(Default)]
-struct CifBlock {
-    name: String,
-    columns: HashMap<String, Vec<String>>,
-    scalars: HashMap<String, String>,
+struct CifBlock<'a> {
+    name: &'a str,
+    columns: HashMap<String, Vec<&'a str>>,
+    scalars: HashMap<String, &'a str>,
 }
 
-fn cif_column(block: &CifBlock, alternatives: &[&str]) -> Option<Vec<String>> {
-    alternatives
-        .iter()
-        .find_map(|tag| block.columns.get(*tag).filter(|c| !c.is_empty()).cloned())
+fn cif_column<'a>(block: &'a CifBlock, alternatives: &[&str]) -> Option<&'a [&'a str]> {
+    alternatives.iter().find_map(|tag| {
+        block
+            .columns
+            .get(*tag)
+            .filter(|c| !c.is_empty())
+            .map(Vec::as_slice)
+    })
 }
 
 fn cif_two_theta_axis(block: &CifBlock, point_count: usize) -> Result<Option<Vec<f64>>, Error> {
@@ -663,7 +673,7 @@ pub(crate) fn parse_pdcif(bytes: &[u8], block: Option<&str>) -> Result<ParsedPat
         let key = token.value.to_ascii_lowercase();
         if !token.quoted && key.starts_with("data_") {
             blocks.push(CifBlock {
-                name: token.value[5..].to_owned(),
+                name: &token.value[5..],
                 ..CifBlock::default()
             });
             i += 1;
@@ -690,7 +700,7 @@ pub(crate) fn parse_pdcif(bytes: &[u8], block: Option<&str>) -> Result<ParsedPat
             for (offset, tag) in tags.iter().enumerate() {
                 let col = (start + offset..i)
                     .step_by(tags.len())
-                    .map(|j| tokens[j].value.clone())
+                    .map(|j| tokens[j].value)
                     .collect();
                 if block.columns.insert(tag.clone(), col).is_some() {
                     return Err(Error::parse(format!("pdCIF: duplicate loop tag {tag}")));
@@ -704,7 +714,7 @@ pub(crate) fn parse_pdcif(bytes: &[u8], block: Option<&str>) -> Result<ParsedPat
             if i == tokens.len() || tokens[i].is_control() {
                 return Err(Error::parse(format!("pdCIF: missing value for {key}")));
             }
-            block.scalars.insert(key, tokens[i].value.clone());
+            block.scalars.insert(key, tokens[i].value);
             i += 1;
         } else if !token.quoted && (key == "stop_" || key.starts_with("save_") || key == "global_")
         {

@@ -20,19 +20,26 @@ impl Pattern {
 
 /// Load one XRD pattern as x (2theta degrees) and y (intensity).
 #[pyfunction(signature = (path, *, index=0, block=None))]
-fn read(path: &str, index: usize, block: Option<String>) -> PyResult<Pattern> {
-    read_with_options(path, &ReadOptions { index, block }).map_err(to_py_err)
+fn read(py: Python<'_>, path: &str, index: usize, block: Option<String>) -> PyResult<Pattern> {
+    let options = ReadOptions { index, block };
+    // Reading uses no Python objects, so other Python threads can run meanwhile.
+    py.detach(|| read_with_options(path, &options))
+        .map_err(to_py_err)
 }
 
 /// Load bytes using content detection and a filename hint.
 #[pyfunction(signature = (data, filename, *, index=0, block=None))]
 fn read_bytes(
+    py: Python<'_>,
     data: &Bound<'_, PyBytes>,
     filename: &str,
     index: usize,
     block: Option<String>,
 ) -> PyResult<Pattern> {
-    read_bytes_with_options(data.as_bytes(), filename, &ReadOptions { index, block })
+    // Bytes objects are immutable, so their buffer stays valid and unchanged.
+    let bytes = data.as_bytes();
+    let options = ReadOptions { index, block };
+    py.detach(|| read_bytes_with_options(bytes, filename, &options))
         .map_err(to_py_err)
 }
 
