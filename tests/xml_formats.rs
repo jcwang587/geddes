@@ -223,6 +223,16 @@ fn rasx_follows_manifest_order_and_reads_only_the_selected_profile() {
 }
 
 #[test]
+fn rasx_profile_rows_end_at_a_lone_cr() {
+    let root = "<Root><Data0><ContentHashList Name=\"Profile0.txt\"/></Data0></Root>";
+    let profile = "10 4 1\r11 5 1\r12 6 1\r";
+    let bytes = archive(&[("root.xml", root), ("Data0/Profile0.txt", profile)]);
+    let p = read_bytes(bytes, "lone-cr.rasx").unwrap();
+    assert_eq!(p.x, [10., 11., 12.]);
+    assert_eq!(p.y, [4., 5., 6.]);
+}
+
+#[test]
 fn rasx_decodes_manifest_attributes_exactly_once() {
     for (encoded_name, member_name) in [
         ("Profile&amp;amp;.txt", "Data0/Profile&amp;.txt"),

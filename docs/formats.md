@@ -23,7 +23,9 @@ for examples.
 - **File detection:** Content takes precedence over the filename, distinguishing
   GSAS text from Bruker binary files that both use `.raw`.
 - **Text encoding:** UTF-8 accepts an optional byte-order mark; UTF-16 requires
-  one. ASCII files can include common comment lines and prose headers.
+  one. Lines end with LF or CRLF, or with CR alone throughout a file. A
+  trailing DOS end-of-file marker (Ctrl-Z) is ignored. ASCII files can include
+  common comment lines and prose headers.
 - **Intensity:** Stored units are retained, including cps. XRDML raw counts are
   multiplied by supplied attenuation factors; reported XRDML intensities and
   BRML values remain unchanged. See
@@ -42,4 +44,4 @@ for examples.
 - **Unsupported inputs:** Detector frames, DIF peak lists, structural CIFs
   without a profile, and non-2θ scans.
 - **Unsupported GSAS variants:** `RALF`, `SLOG`, `TIME_MAP`, `COND`, and `CONQ`
-  binnings; `ALT`/`FXY` records; and compressed `STD` records.
+  binnings; and `ALT`/`FXY` records.
