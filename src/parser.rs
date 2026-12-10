@@ -28,13 +28,14 @@ fn decode_encoding(bytes: &[u8]) -> Result<Cow<'_, str>, Error> {
             return Err(Error::parse("truncated UTF-16 text"));
         }
         let little = bytes[0] == 0xff;
-        let words: Vec<u16> = bytes[2..]
-            .chunks_exact(2)
-            .map(|v| {
+        let (pairs, _) = bytes[2..].as_chunks::<2>();
+        let words: Vec<u16> = pairs
+            .iter()
+            .map(|&pair| {
                 if little {
-                    u16::from_le_bytes([v[0], v[1]])
+                    u16::from_le_bytes(pair)
                 } else {
-                    u16::from_be_bytes([v[0], v[1]])
+                    u16::from_be_bytes(pair)
                 }
             })
             .collect();
@@ -89,43 +90,119 @@ fn has_xrdml_root(content: &str) -> bool {
     }
 }
 
+/// Bruker RAW files start with their version: `RAW ` (version 1, followed
+/// by binary data), `RAW2`, `RAW1.01` (version 3) or `RAW4.00`.
+fn is_bruker_raw(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"RAW1.01")
+        || bytes.starts_with(b"RAW4.00")
+        || bytes.starts_with(b"RAW2")
+        || bytes.starts_with(b"RAW ") && bytes[..bytes.len().min(256)].contains(&0)
+}
+
+/// Read a ZIP archive by its members: Bruker BRML holds `DataContainer.xml`,
+/// Rigaku RASX `root.xml` or profile text files.
+fn parse_archive(bytes: &[u8], index: usize) -> Result<ParsedPattern, Error> {
+    let archive = zip::ZipArchive::new(Cursor::new(bytes))?;
+    let names = archive.file_names().collect::<Result<Vec<_>, _>>()?;
+    if names.iter().any(|n| n.ends_with("DataContainer.xml")) {
+        return xml::parse_brml(bytes, index);
+    }
+    if names
+        .iter()
+        .any(|n| n == "root.xml" || (n.contains("Profile") && n.ends_with(".txt")))
+    {
+        return xml::parse_rasx(bytes, index);
+    }
+    Err(Error::UnknownFormat)
+}
+
+/// The first 64 KiB of the text, cut at a character boundary, where every
+/// text format shows its signature.
+fn head(content: &str) -> &str {
+    let mut end = content.len().min(65536);
+    while !content.is_char_boundary(end) {
+        end -= 1;
+    }
+    &content[..end]
+}
+
+/// Whether a line, after leading whitespace, starts with one of `prefixes`.
+fn has_line_starting_with(head: &str, prefixes: &[&str]) -> bool {
+    head.lines().any(|line| {
+        let line = line.trim_start();
+        prefixes.iter().any(|prefix| line.starts_with(prefix))
+    })
+}
+
+/// FIT2D CHI: three label lines (title, x axis and y axis), a line holding
+/// the point count, optionally followed by `1`, then that many data lines.
+fn has_chi_header(head: &str, content: &str) -> bool {
+    let lines: Vec<&str> = head.lines().take(5).collect();
+    if lines.len() < 5 {
+        return false;
+    }
+    let labels = lines[..3].iter().all(|l| {
+        let s = l.trim();
+        !s.is_empty()
+            && !s.starts_with(['#', '!', ';'])
+            && s.split_whitespace()
+                .take(2)
+                .any(|v| v.parse::<f64>().is_err())
+    });
+    let fields: Vec<_> = lines[3].split_whitespace().collect();
+    let count_line = !fields.is_empty()
+        && fields.len() <= 2
+        && (fields.len() == 1 || fields[1] == "1")
+        && fields.iter().all(|v| v.parse::<usize>().is_ok());
+    labels
+        && count_line
+        && fields[0].parse::<usize>().ok()
+            == Some(
+                content
+                    .lines()
+                    .skip(4)
+                    .filter(|l| !l.trim().is_empty())
+                    .count(),
+            )
+}
+
+/// A DIF reflection list: three or more rows of five or six fields, two
+/// numbers first and the integers h, k and l last, or a header naming h k l.
+fn is_dif_peak_list(head: &str) -> bool {
+    let reflections = head
+        .lines()
+        .filter(|line| {
+            let p: Vec<_> = line.split_whitespace().collect();
+            (p.len() == 5 || p.len() == 6)
+                && p[..2].iter().all(|v| v.parse::<f64>().is_ok())
+                && p[p.len() - 3..].iter().all(|v| v.parse::<i32>().is_ok())
+        })
+        .count();
+    reflections >= 3
+        || head.lines().any(|l| {
+            l.to_lowercase()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .windows(3)
+                .any(|w| w == ["h", "k", "l"])
+        })
+}
+
+/// Read one pattern, choosing the reader by the content first and by the
+/// file name's extension only when no content signature is found.
 pub(crate) fn parse(
     bytes: &[u8],
     filename: &str,
     options: &ReadOptions,
 ) -> Result<ParsedPattern, Error> {
-    let ext = Path::new(filename)
-        .extension()
-        .and_then(|v| v.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if bytes.starts_with(b"RAW1.01")
-        || bytes.starts_with(b"RAW4.00")
-        || bytes.starts_with(b"RAW2")
-        || bytes.starts_with(b"RAW ") && bytes[..bytes.len().min(256)].contains(&0)
-    {
+    if is_bruker_raw(bytes) {
         return bruker::parse_raw(bytes, options.index);
     }
     if bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06") {
-        let archive = zip::ZipArchive::new(Cursor::new(bytes))?;
-        let names = archive.file_names().collect::<Result<Vec<_>, _>>()?;
-        if names.iter().any(|n| n.ends_with("DataContainer.xml")) {
-            return xml::parse_brml(bytes, options.index);
-        }
-        if names
-            .iter()
-            .any(|n| n == "root.xml" || (n.contains("Profile") && n.ends_with(".txt")))
-        {
-            return xml::parse_rasx(bytes, options.index);
-        }
-        return Err(Error::UnknownFormat);
+        return parse_archive(bytes, options.index);
     }
     let content = decode(bytes)?;
-    let mut end = content.len().min(65536);
-    while !content.is_char_boundary(end) {
-        end -= 1;
-    }
-    let head = &content[..end];
+    let head = head(&content);
     if head.contains('\0') {
         return Err(Error::UnknownFormat);
     }
@@ -133,13 +210,10 @@ pub(crate) fn parse(
     if has_xrdml_root(&content) {
         return xml::parse_xrdml(bytes, options.index);
     }
-    if head.lines().any(|l| {
-        l.trim_start().starts_with("*RAS_DATA_START")
-            || l.trim_start().starts_with("*RAS_HEADER_START")
-    }) {
+    if has_line_starting_with(head, &["*RAS_DATA_START", "*RAS_HEADER_START"]) {
         return text::parse_ras(bytes, options.index);
     }
-    if head.lines().any(|l| l.trim_start().starts_with("data_")) && head.contains("_pd_") {
+    if has_line_starting_with(head, &["data_"]) && head.contains("_pd_") {
         check_single_pattern(options)?;
         return text::parse_pdcif(bytes, options.block.as_deref());
     }
@@ -149,85 +223,38 @@ pub(crate) fn parse(
     {
         return text::parse_gsas(bytes, options.index);
     }
-    if head
-        .lines()
-        .any(|l| l.trim_start().starts_with("_DRIVE=") || l.trim_start().starts_with("_DRIVE ="))
-    {
+    if has_line_starting_with(head, &["_DRIVE=", "_DRIVE ="]) {
         return text::parse_uxd(bytes, options.index);
     }
-    let lines: Vec<&str> = head.lines().take(5).collect();
-    let chi_header = lines.len() >= 5
-        && lines[..3].iter().all(|l| {
-            let s = l.trim();
-            !s.is_empty()
-                && !s.starts_with(['#', '!', ';'])
-                && s.split_whitespace()
-                    .take(2)
-                    .any(|v| v.parse::<f64>().is_err())
-        })
-        && {
-            let fields: Vec<_> = lines[3].split_whitespace().collect();
-            !fields.is_empty()
-                && fields.len() <= 2
-                && (fields.len() == 1 || fields[1] == "1")
-                && fields.iter().all(|v| v.parse::<usize>().is_ok())
-                && fields[0].parse::<usize>().ok()
-                    == Some(
-                        content
-                            .lines()
-                            .skip(4)
-                            .filter(|l| !l.trim().is_empty())
-                            .count(),
-                    )
-        };
-    if chi_header {
+    if has_chi_header(head, &content) {
         check_single_pattern(options)?;
         return text::parse_chi(bytes);
     }
+    let ext = Path::new(filename)
+        .extension()
+        .and_then(|v| v.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
     match ext.as_str() {
-        "xrdml" => return xml::parse_xrdml(bytes, options.index),
-        "ras" => return text::parse_ras(bytes, options.index),
-        "uxd" => return text::parse_uxd(bytes, options.index),
-        "gsas" | "gsa" | "fxye" | "gda" | "xra" | "raw" => {
-            return text::parse_gsas(bytes, options.index)
-        }
+        "xrdml" => xml::parse_xrdml(bytes, options.index),
+        "ras" => text::parse_ras(bytes, options.index),
+        "uxd" => text::parse_uxd(bytes, options.index),
+        "gsas" | "gsa" | "fxye" | "gda" | "xra" | "raw" => text::parse_gsas(bytes, options.index),
         "cif" => {
             check_single_pattern(options)?;
-            return text::parse_pdcif(bytes, options.block.as_deref());
+            text::parse_pdcif(bytes, options.block.as_deref())
         }
         "chi" => {
             check_single_pattern(options)?;
-            return text::parse_chi(bytes);
+            text::parse_chi(bytes)
         }
-        "rasx" | "brml" => {
-            return Err(Error::parse(format!("{ext} is not a readable ZIP archive")))
+        "rasx" | "brml" => Err(Error::parse(format!("{ext} is not a readable ZIP archive"))),
+        "dif" if is_dif_peak_list(head) => Err(Error::parse(
+            "DIF reflection peak lists are not measured XRD profiles",
+        )),
+        _ => {
+            check_single_pattern(options)?;
+            text::parse_xy(bytes)
         }
-        "dif" => {
-            let reflections = head
-                .lines()
-                .filter(|line| {
-                    let p: Vec<_> = line.split_whitespace().collect();
-                    (p.len() == 5 || p.len() == 6)
-                        && p[..2].iter().all(|v| v.parse::<f64>().is_ok())
-                        && p[p.len() - 3..].iter().all(|v| v.parse::<i32>().is_ok())
-                })
-                .count();
-            if reflections >= 3
-                || head.lines().any(|l| {
-                    l.to_lowercase()
-                        .split_whitespace()
-                        .collect::<Vec<_>>()
-                        .windows(3)
-                        .any(|w| w == ["h", "k", "l"])
-                })
-            {
-                return Err(Error::parse(
-                    "DIF reflection peak lists are not measured XRD profiles",
-                ));
-            }
-        }
-        _ => {}
     }
-    check_single_pattern(options)?;
-    text::parse_xy(bytes)
 }
