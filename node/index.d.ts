@@ -9,16 +9,38 @@
  */
 export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-wasip1'
 
+/** One diffraction pattern: 2θ positions in degrees and their intensities. */
 export interface Pattern {
+  /** Diffraction angle 2θ in degrees, strictly increasing. */
   x: Array<number>
+  /** Intensity in the file's units (counts or counts per second). */
   y: Array<number>
 }
 
+/**
+ * Load one pattern from a file, detecting its format from the content
+ * before the file name's extension. Throws when the file cannot be read or
+ * holds no pattern of a supported format.
+ */
 export declare function read(path: string, options?: ReadOptions | undefined | null): Pattern
 
+/**
+ * Load one pattern from a file's complete contents. `filename` is a format
+ * hint where the content alone does not decide the format. No file is
+ * opened. Throws when the contents hold no pattern of a supported format.
+ */
 export declare function readBytes(data: Buffer, filename: string, options?: ReadOptions | undefined | null): Pattern
 
+/** Which pattern to read from a file that holds several. */
 export interface ReadOptions {
+  /**
+   * Zero-based position of a scan, range or GSAS bank, in file order.
+   * Defaults to 0, the only position formats with one pattern accept.
+   */
   index?: number
+  /**
+   * Case-sensitive substring of a powder CIF data block name. By default
+   * the first block with a profile is read.
+   */
   block?: string
 }

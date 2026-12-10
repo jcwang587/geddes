@@ -8,6 +8,26 @@ permissions:
   contents: read
 
 jobs:
+  lint:
+    name: Format and lints
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Check formatting
+        run: |
+          cargo fmt --all --check
+          cargo fmt --manifest-path node/Cargo.toml --check
+      - name: Check lints
+        run: |
+          cargo clippy --locked --all-targets --all-features -- -D warnings
+          cargo clippy --manifest-path node/Cargo.toml --locked --all-targets -- -D warnings
+
   checked-crate:
     name: Rust crate (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

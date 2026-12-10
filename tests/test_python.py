@@ -116,6 +116,21 @@ def test_reads_csv_from_path():
     _assert_pattern(pattern)
 
 
+def test_read_accepts_path_objects():
+    path = DATA_DIR / "xy" / "sample.xy"
+    assert geddes.read(path).y == geddes.read(str(path)).y
+
+
+def test_read_raises_file_not_found_for_a_missing_file(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        geddes.read(tmp_path / "missing.xy")
+
+
+def test_read_rejects_non_path_arguments():
+    with pytest.raises(TypeError):
+        geddes.read(42)
+
+
 def test_reads_gsas_raw_from_bytes():
     path = DATA_DIR / "gsas_raw" / "gsas.raw"
     pattern = geddes.read_bytes(path.read_bytes(), "gsas.raw")

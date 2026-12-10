@@ -238,3 +238,21 @@ fn read_reverses_descending_xrdml_axis() {
     assert_eq!(pattern.x, vec![10.0, 15.0, 20.0]);
     assert_eq!(pattern.y, vec![102.0, 101.0, 100.0]);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn extension_is_read_under_a_folder_whose_name_is_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let folder = std::env::temp_dir().join(OsStr::from_bytes(b"geddes-\xff-extension"));
+    std::fs::create_dir_all(&folder).expect("create folder");
+    let path = folder.join("sample.dif");
+    std::fs::write(&path, "10 100 1 0 0\n11 200 0 1 0\n12 300 0 0 1\n").expect("write file");
+    let result = read(&path);
+    std::fs::remove_dir_all(&folder).expect("remove folder");
+    assert!(
+        matches!(&result, Err(Error::Parse(message)) if message.contains("DIF reflection peak lists")),
+        "{result:?}"
+    );
+}

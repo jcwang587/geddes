@@ -67,8 +67,12 @@ def main():
 
         # Install metadata tooling only after runtime tests pass, so its
         # dependencies cannot hide a missing package runtime dependency.
-        run(pip + ["install", "--no-input", "twine"], cwd=work, env=env)
+        run(pip + ["install", "--no-input", "twine", "mypy"], cwd=work, env=env)
         run([str(python), "-I", "-m", "twine", "check", "--strict", str(artifact)], cwd=work, env=env)
+        run([
+            str(python), "-I", "-m", "mypy.stubtest", "geddes",
+            "--allowlist", str(repository / "tests" / "stubtest-allowlist.txt"),
+        ], cwd=work, env=env)
 
     print(json.dumps({"artifact": str(artifact), "kind": args.kind, "status": "passed"}))
 
