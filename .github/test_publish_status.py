@@ -92,7 +92,8 @@ class ReleaseTests(unittest.TestCase):
             sleep.assert_called_once_with(10)
         render.assert_not_called()
         check.return_value = True
-        main()
+        with patch("publish_status.release_flag", return_value="--latest=false"):
+            main()
         render.assert_called_once_with(TAG, SHA)
         self.assertEqual(
             run.call_args.args[0],
@@ -106,6 +107,7 @@ class ReleaseTests(unittest.TestCase):
                 TAG,
                 "--notes-file",
                 "-",
+                "--latest=false",
             ],
         )
         self.assertEqual(run.call_args.kwargs["input"], "notes")

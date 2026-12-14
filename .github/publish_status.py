@@ -6,7 +6,7 @@ import subprocess
 import time
 from urllib.parse import urlencode
 
-from release_notes import git, render, version
+from release_notes import git, release_flag, render, version
 
 
 def _items(endpoint, key):
@@ -83,9 +83,8 @@ def main():
         tag,
         "--notes-file",
         "-",
+        release_flag(tag),
     ]
-    if "-" in tag:
-        args.append("--prerelease")
     subprocess.run(args, input=body, encoding="utf-8", check=True)
 
 
