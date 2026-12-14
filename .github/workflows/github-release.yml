@@ -15,9 +15,10 @@ permissions:
   actions: read
   contents: write
 
+# Serialize the Latest check and release creation without dropping pending tags.
 concurrency:
-  group: github-release-${{ github.event.workflow_run.head_branch || inputs.tag }}
-  cancel-in-progress: false
+  group: github-release
+  queue: max
 
 jobs:
   release:
