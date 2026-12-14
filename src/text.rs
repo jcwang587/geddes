@@ -105,10 +105,11 @@ pub(crate) fn parse_xy(bytes: &[u8]) -> Result<ParsedPattern, Error> {
             }
             let mut parts = fields(data);
             let a = parts.next().unwrap_or_default();
-            // Skip prose headers and standalone point counts before the data.
+            // Prose and point counts can follow column names. Once a header
+            // fixes the layout, a leading comma must still be checked.
             let b = parts.next();
             if (!a.is_empty() && parse_float(a).is_err())
-                || (leading_blank.is_none()
+                || ((!padded || leading_blank.is_none())
                     && !data[a.len()..].trim_start().starts_with(',')
                     && b.is_none_or(|s| parse_float(s).is_err()))
             {

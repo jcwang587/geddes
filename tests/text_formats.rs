@@ -129,6 +129,20 @@ fn csv_position_header_disambiguates_an_empty_first_column() {
 }
 
 #[test]
+fn csv_allows_prose_and_point_counts_after_column_names() {
+    for pad in ["", ","] {
+        let header = format!("{pad}2theta,intensity\n2 theta range 10 to 11\n2\n");
+        let data = format!("{header}{pad}10,4\n{pad}10.125,81\n");
+        assert_xy(data.as_bytes(), "profile.csv", &X[..2], &Y[..2]);
+        for row in ["10,,0.1", "10,bad"] {
+            let text = format!("{header}{pad}{row}\n{pad}10.125,81\n");
+            assert!(read_bytes(&text, "profile.csv").is_err(), "{text}");
+        }
+    }
+    assert!(read_bytes("2theta,intensity\n2\n,10\n11,9\n", "profile.csv").is_err());
+}
+
+#[test]
 fn csv_ignores_spreadsheet_padding_without_changing_the_layout() {
     let data = b"2 theta range 10 to 20,,,,,\nColumns are X I(obs) I(calc),,,\n,,\n,10,4,5\n,  ,\n,10.125,81,90\n,,,\n";
     assert_xy(data, "profile.csv", &X[..2], &Y[..2]);
