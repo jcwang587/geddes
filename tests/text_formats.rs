@@ -83,8 +83,62 @@ fn ascii_comments_bom_commas_and_unused_columns() {
 }
 
 #[test]
+fn paired_rows_never_fill_empty_intensities_from_another_column() {
+    for row in ["10,,0.1", "10,  ,0.1", "10,", "10,invalid,0.1"] {
+        for prefix in ["", "9,25,5\n"] {
+            let text = format!("2theta,intensity,esd\n{prefix}{row}\n11,9,3\n");
+            assert!(read_bytes(&text, "profile.csv").is_err(), "{text}");
+        }
+    }
+    for row in [",11,9", "11", "11 bad", "bad 9"] {
+        let text = format!("10 4\n{row}\n12 16\n");
+        let err = read_bytes(&text, "profile.xy").unwrap_err().to_string();
+        assert!(err.contains("line 2"), "{err}");
+    }
+    let ras = b"*RAS_DATA_START\n*RAS_INT_START\n10,,2\n*RAS_INT_END\n";
+    assert!(read_bytes(ras, "profile.ras").is_err());
+}
+
+#[test]
+fn ascii_preserves_consistent_leading_columns_and_flexible_spacing() {
+    let csv = b"instrument export,,,\n,2theta,counts,esd\n, 10,4,0.1\n,10.125 , 81, ,\n";
+    assert_xy(csv, "data.csv", &X[..2], &Y[..2]);
+    for row in ["10.125,81,9", ",10.125,,9", ",,81,9"] {
+        let text = format!(",10,4,2\n{row}\n");
+        assert!(read_bytes(text, "data.csv").is_err(), "{row}");
+    }
+    let xy = b"2 theta (deg) intensity\n10  \t 4D0,ignored\n# note\n10.125 , 8.1d1,,\n";
+    assert_xy(xy, "data.xy", &X[..2], &Y[..2]);
+}
+
+#[test]
+fn csv_position_header_disambiguates_an_empty_first_column() {
+    for header in [
+        "2theta,intensity",
+        "2-Theta [deg],Counts",
+        "2 θ (°),I(obs)",
+        "Position,Intensity (cps)",
+        "X,Y",
+    ] {
+        let shifted = format!("{header},esd\n,20,1\n,21,2\n");
+        assert!(read_bytes(shifted, "profile.csv").is_err(), "{header}");
+        let padded = format!(",{header},esd\n,10,4,2\n,10.125,81,9\n");
+        assert_xy(padded.as_bytes(), "profile.csv", &X[..2], &Y[..2]);
+    }
+    assert!(read_bytes("2theta,intensity\n,10\n11,9\n", "profile.csv").is_err());
+}
+
+#[test]
+fn csv_ignores_spreadsheet_padding_without_changing_the_layout() {
+    let data = b"2 theta range 10 to 20,,,,,\nColumns are X I(obs) I(calc),,,\n,,\n,10,4,5\n,  ,\n,10.125,81,90\n,,,\n";
+    assert_xy(data, "profile.csv", &X[..2], &Y[..2]);
+    let plain = b"2theta,counts,esd\n,,\n10,4,2\n, ,\n10.125,81,9\n,,\n";
+    assert_xy(plain, "profile.csv", &X[..2], &Y[..2]);
+}
+
+#[test]
 fn ascii_utf16_bom_little_and_big_endian() {
-    let text = "# UTF-16 instrument export\n10 4\n10.125 81\n";
+    let text = "# UTF-16 instrument export\n10 4\n10.125 81";
     for little in [true, false] {
         let mut bytes = if little {
             vec![0xff, 0xfe]
@@ -98,6 +152,8 @@ fn ascii_utf16_bom_little_and_big_endian() {
                 ch.to_be_bytes()
             });
         }
+        assert_xy(&bytes, "pattern.xy", &X[..2], &Y[..2]);
+        bytes.extend_from_slice(if little { b"\x1a\x00" } else { b"\x00\x1a" });
         assert_xy(&bytes, "pattern.xy", &X[..2], &Y[..2]);
     }
 }
@@ -305,6 +361,13 @@ fn ras_scan_selection_and_descending_reversal() {
 #[test]
 fn ras_rejects_rocking_curves_count_mismatch_and_unclosed_blocks() {
     let original = include_str!("data/formats/text/profile.ras");
+    for declaration in ["Q (1/A)", "TwoTheta\"\n*MEAS_SCAN_UNIT_X \"rad"] {
+        assert!(read_bytes(
+            original.replace("TwoThetaTheta", declaration),
+            "profile.ras"
+        )
+        .is_err());
+    }
     assert!(read_bytes(original.replace("TwoThetaTheta", "Omega"), "profile.ras").is_err());
     assert!(read_bytes(
         original.replace("*MEAS_DATA_COUNT \"5\"", "*MEAS_DATA_COUNT \"6\""),
@@ -326,6 +389,20 @@ fn text_formats_ignore_a_trailing_dos_end_of_file_marker() {
         for marker in [&b"\x1a"[..], b"\x1a\x1a\x1a"] {
             assert_xy(&[bytes, marker].concat(), name, X, Y);
         }
+    }
+}
+
+#[test]
+fn ras_rejects_reciprocal_axes_or_units() {
+    for (axis, unit) in [
+        ("Qx", "deg"),
+        ("Qz", "1/nm"),
+        ("TwoTheta", "1 / nm"),
+        ("TwoTheta", "Å⁻¹"),
+        ("TwoTheta", "A^-1"),
+    ] {
+        let data = format!("*RAS_HEADER_START\n*MEAS_SCAN_AXIS_X \"{axis}\"\n*MEAS_SCAN_UNIT_X \"{unit}\"\n*RAS_HEADER_END\n*RAS_INT_START\n1 2\n2 3\n*RAS_INT_END\n");
+        assert!(read_bytes(data, "profile.ras").is_err(), "{axis} {unit}");
     }
 }
 
@@ -365,6 +442,16 @@ fn uxd_all_four_markers_preserve_stored_intensity() {
         };
         let text = format!("_FILEVERSION=2\n_DRIVE='2THETA'\n_START=10\n_STEPSIZE=1\n_STEPTIME=50\n{marker}\n{data}");
         assert_xy(text.as_bytes(), "profile.uxd", &[10.0, 11.0], &[4.0, 9.0]);
+    }
+}
+
+#[test]
+fn uxd_counts_allow_line_ending_commas_but_no_internal_gaps() {
+    for marker in ["_COUNTS", "_CPS"] {
+        let header = format!("_DRIVE='COUPLED'\n_START=10\n_STEPSIZE=0.125\n{marker}\n");
+        let text = format!("{header}4,81,\n144,9,\n1,\n");
+        assert_xy(text.as_bytes(), "profile.uxd", X, Y);
+        assert!(read_bytes(format!("{header}4,,81,\n"), "profile.uxd").is_err());
     }
 }
 
@@ -421,6 +508,7 @@ fn uxd_counts_only_rejects_zero_and_nonfinite_steps() {
 #[test]
 fn uxd_rejects_non_diffraction_axes_and_missing_counts_axis() {
     for text in [
+        "_DRIVE='D-SPACING'\n_START=10\n_STEPSIZE=1\n_COUNTS\n4 9\n",
         "_FILEVERSION=2\n_DRIVE='THETA'\n_2THETACOUNTS\n10 4\n11 9\n",
         "_FILEVERSION=2\n_COUNTS\n4 9\n",
         "_FILEVERSION=2\n_START=10\n_STEPSIZE=0\n_COUNTS\n4 9\n",
@@ -442,8 +530,21 @@ fn chi_count_header_never_becomes_a_point() {
 }
 
 #[test]
+fn chi_accepts_two_theta_spelled_with_a_greek_letter() {
+    assert_xy(
+        "title\nTwo θ (deg)\nIntensity\n2\n10 4\n10.125 81\n".as_bytes(),
+        "profile.chi",
+        &X[..2],
+        &Y[..2],
+    );
+}
+
+#[test]
 fn chi_rejects_other_axes_and_invalid_headers() {
     for label in [
+        "2theta [rad]",
+        "Theta (deg)",
+        "time-of-flight",
         "q (A^-1)",
         "Q_nm^-1",
         "d-spacing (A)",
@@ -510,6 +611,16 @@ fn pdcif_processed_net_intensity_loads_refined_profiles() {
 fn pdcif_total_intensity_takes_priority_over_net() {
     let text = b"data_profile\nloop_\n_pd_proc_2theta_corrected\n_pd_proc_intensity_net\n_pd_proc_intensity_total\n10.0 3 4\n11.0 8 9\n";
     assert_xy(text, "pattern.cif", &[10.0, 11.0], &[4.0, 9.0]);
+}
+
+#[test]
+fn pdcif_rejects_conflicting_range_metadata() {
+    let text = b"data_sample\n_pd_meas_2theta_range_min 10\n_PD_MEAS_2THETA_RANGE_MIN 23\n\
+        _pd_meas_2theta_range_inc 1\nloop_\n_pd_meas_counts_total\n4 9\n";
+    assert!(read_bytes(text, "profile.cif")
+        .unwrap_err()
+        .to_string()
+        .contains("duplicate"));
 }
 
 #[test]

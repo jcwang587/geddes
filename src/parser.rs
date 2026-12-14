@@ -28,7 +28,7 @@ fn decode_encoding(bytes: &[u8]) -> Result<Cow<'_, str>, Error> {
             return Err(Error::parse("truncated UTF-16 text"));
         }
         let little = bytes[0] == 0xff;
-        let words: Vec<u16> = bytes[2..]
+        let mut words: Vec<u16> = bytes[2..]
             .chunks_exact(2)
             .map(|v| {
                 if little {
@@ -38,6 +38,10 @@ fn decode_encoding(bytes: &[u8]) -> Result<Cow<'_, str>, Error> {
                 }
             })
             .collect();
+        // Strip Ctrl-Z as a complete code unit, as for the byte decoder below.
+        while words.last() == Some(&0x1a) {
+            words.pop();
+        }
         return String::from_utf16(&words)
             .map(Cow::Owned)
             .map_err(|_| Error::parse("invalid UTF-16 text"));
@@ -139,7 +143,16 @@ pub(crate) fn parse(
     }) {
         return text::parse_ras(bytes, options.index);
     }
-    if head.lines().any(|l| l.trim_start().starts_with("data_")) && head.contains("_pd_") {
+    // CIF keywords and tags are case-insensitive, even when the filename
+    // suggests plain text. Keep block names untouched for selection.
+    if head.lines().any(|l| {
+        l.trim_start()
+            .get(..5)
+            .is_some_and(|s| s.eq_ignore_ascii_case("data_"))
+    }) && content
+        .split_ascii_whitespace()
+        .any(|s| s.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("_pd_")))
+    {
         check_single_pattern(options)?;
         return text::parse_pdcif(bytes, options.block.as_deref());
     }

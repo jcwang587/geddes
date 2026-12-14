@@ -154,6 +154,16 @@ def test_reads_csv_from_bytes():
     _assert_pattern(pattern)
 
 
+def test_csv_does_not_substitute_uncertainty_for_missing_intensity(tmp_path):
+    path = tmp_path / "profile.csv"
+    data = b"2theta,intensity,esd\n10,,0.1\n11,9,3\n"
+    path.write_bytes(data)
+    with pytest.raises(ValueError, match="missing intensity"):
+        geddes.read(str(path))
+    with pytest.raises(ValueError, match="missing intensity"):
+        geddes.read_bytes(data, path.name)
+
+
 def test_bruker_raw_axis_span_is_physical():
     path = DATA_DIR / "bruker_raw" / "bruker4_v5converter.raw"
     pattern = geddes.read(str(path))

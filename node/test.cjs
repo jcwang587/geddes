@@ -37,6 +37,11 @@ assert.deepEqual(geddes.readBytes(Buffer.from('10.5 81\n10 4\n'), 'descending.xy
 const firstSource = path.resolve(corpus, manifest.fixtures[0].path)
 assert.deepEqual(geddes.read(firstSource), geddes.read(firstSource, {}))
 assert.deepEqual(geddes.read(firstSource), geddes.read(firstSource, { index: 0 }))
+for (const index of [-1, 0.5, NaN, Infinity, 2 ** 32]) {
+  assert.throws(() => geddes.read(firstSource, { index }), /unsigned 32-bit integer/)
+  assert.throws(() => geddes.readBytes(xy, 'example.xy', { index }), /unsigned 32-bit integer/)
+}
+assert.throws(() => geddes.readBytes(Buffer.from('10,,0.1\n11,9,3\n'), 'data.csv'), /missing intensity/)
 
 // Distinct ranges detect lost or ignored selection arguments.
 const ranges = Buffer.from([

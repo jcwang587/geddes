@@ -3,18 +3,20 @@ use crate::parser::{axis_key, decode, ParsedPattern};
 use crate::Error;
 use std::collections::HashMap;
 
+fn parse_float(token: &str) -> Result<f64, std::num::ParseFloatError> {
+    token.parse::<f64>().or_else(|error| {
+        if token.contains(['d', 'D']) {
+            token.replace(['d', 'D'], "E").parse()
+        } else {
+            Err(error)
+        }
+    })
+}
+
 /// Parse a finite number, accepting Fortran `D` exponents.
 fn number(token: &str) -> Result<f64, Error> {
-    let value = token
-        .parse::<f64>()
-        .or_else(|error| {
-            if token.contains(['d', 'D']) {
-                token.replace(['d', 'D'], "E").parse::<f64>()
-            } else {
-                Err(error)
-            }
-        })
-        .map_err(|_| Error::parse(format!("invalid numeric value {token:?}")))?;
+    let value =
+        parse_float(token).map_err(|_| Error::parse(format!("invalid numeric value {token:?}")))?;
     if !value.is_finite() {
         return Err(Error::parse(format!("non-finite numeric value {token:?}")));
     }
@@ -31,43 +33,100 @@ fn pattern(x: Vec<f64>, y: Vec<f64>, format: &str) -> Result<ParsedPattern, Erro
 }
 
 fn fields(line: &str) -> impl Iterator<Item = &str> {
-    line.split(|c: char| c == ',' || c.is_whitespace())
-        .filter(|s| !s.is_empty())
+    // Whitespace can repeat. An empty comma-delimited field occupies a
+    // column, so the next value cannot stand in for a missing intensity.
+    line.split(',').flat_map(|cell| {
+        let cell = cell.trim_start();
+        cell.split_whitespace().chain(cell.is_empty().then_some(""))
+    })
 }
 
 fn xy_row(line: &str, format: &str) -> Result<(f64, f64), Error> {
     let mut parts = fields(line);
     let x = parts
         .next()
+        .filter(|s| !s.is_empty())
         .ok_or_else(|| Error::parse(format!("{format}: missing position")))?;
     let y = parts
         .next()
+        .filter(|s| !s.is_empty())
         .ok_or_else(|| Error::parse(format!("{format}: missing intensity")))?;
     Ok((number(x)?, number(y)?))
+}
+
+// Only a pair of recognizable column names fixes the layout. Prose and
+// numeric metadata before the scan are not column declarations.
+fn is_xy_csv_header(line: &str) -> bool {
+    let Some((x, rest)) = line.split_once(',') else {
+        return false;
+    };
+    let label = |s: &str| {
+        let name = s
+            .trim()
+            .trim_matches('"')
+            .split(['(', '[', '/', '°'])
+            .next()
+            .unwrap_or_default();
+        axis_key(name)
+    };
+    matches!(
+        label(x).as_str(),
+        "x" | "position" | "2theta" | "2θ" | "twotheta" | "twoθ" | "tth"
+    ) && matches!(
+        label(rest.split(',').next().unwrap_or_default()).as_str(),
+        "y" | "intensity" | "counts" | "cps" | "i" | "iobs"
+    )
 }
 
 pub(crate) fn parse_xy(bytes: &[u8]) -> Result<ParsedPattern, Error> {
     let mut x = Vec::new();
     let mut y = Vec::new();
+    let mut leading_blank = None;
     let text = decode(bytes)?;
-    for line in text.lines() {
+    for (i, line) in text.lines().enumerate() {
         let row = line.trim().trim_start_matches('\u{feff}');
         if row.contains('\0') {
             return Err(Error::parse("ASCII: binary data in a text pattern"));
         }
-        if !row.is_empty() && !row.starts_with(['#', '!', '\'', '/', ';']) {
-            let mut parts = fields(row);
-            if let (Some(a), Some(b)) = (parts.next(), parts.next()) {
-                // As in conventional XY readers, prose headers are ignored.
-                if let (Ok(a), Ok(b)) = (a.parse::<f64>(), b.parse::<f64>()) {
-                    if !a.is_finite() || !b.is_finite() {
-                        return Err(Error::parse("ASCII: non-finite value"));
-                    }
-                    x.push(a);
-                    y.push(b);
-                }
+        if row.starts_with(['#', '!', '\'', '/', ';'])
+            || row.chars().all(|c| c == ',' || c.is_whitespace())
+        {
+            continue;
+        }
+        // Some exports include an empty index column on every data row.
+        // Use an explicit header if present, otherwise infer from the first
+        // data row. Never shift columns to repair a missing position.
+        let padded = row.starts_with(',');
+        let data = row.strip_prefix(',').unwrap_or(row).trim_start();
+        if x.is_empty() {
+            if is_xy_csv_header(data) {
+                leading_blank = Some(padded);
+                continue;
+            }
+            let mut parts = fields(data);
+            let a = parts.next().unwrap_or_default();
+            // Skip prose headers and standalone point counts before the data.
+            let b = parts.next();
+            if (!a.is_empty() && parse_float(a).is_err())
+                || (leading_blank.is_none()
+                    && !data[a.len()..].trim_start().starts_with(',')
+                    && b.is_none_or(|s| parse_float(s).is_err()))
+            {
+                continue;
             }
         }
+        if padded != *leading_blank.get_or_insert(padded) {
+            return Err(Error::parse(format!(
+                "ASCII line {}: inconsistent leading column",
+                i + 1
+            )));
+        }
+        let (a, b) = xy_row(data, "ASCII").map_err(|e| match e {
+            Error::Parse(message) => Error::parse(format!("line {}: {message}", i + 1)),
+            other => other,
+        })?;
+        x.push(a);
+        y.push(b);
     }
     pattern(x, y, "ASCII")
 }
@@ -264,25 +323,43 @@ pub(crate) fn parse_gsas(bytes: &[u8], index: usize) -> Result<ParsedPattern, Er
 
 fn check_axis(value: &str, format: &str) -> Result<(), Error> {
     let key = axis_key(value);
-    if matches!(
-        key.as_str(),
-        "theta"
-            | "omega"
-            | "phi"
-            | "chi"
-            | "khi"
-            | "psi"
-            | "x"
-            | "y"
-            | "z"
-            | "alpha"
-            | "beta"
-            | "q"
-            | "d"
-            | "tof"
-            | "time"
-            | "2thetarad"
-    ) {
+    let is_angle = ["2th", "tth", "2θ", "twotheta", "twoθ"]
+        .iter()
+        .any(|label| key.contains(label));
+    let label = value.to_lowercase();
+    let mut words = label.split(|c: char| !c.is_alphanumeric());
+    let radians = words.clone().any(|w| matches!(w, "rad" | "rads" | "mrad"))
+        || key.contains("radian")
+        || key == "2thetarad";
+    let other = words.any(|w| {
+        matches!(
+            w,
+            "theta"
+                | "θ"
+                | "omega"
+                | "phi"
+                | "chi"
+                | "khi"
+                | "psi"
+                | "alpha"
+                | "beta"
+                | "q"
+                | "qx"
+                | "qy"
+                | "qz"
+                | "qxy"
+                | "d"
+                | "tof"
+                | "radial"
+                | "pixel"
+                | "channel"
+        )
+    }) || key.starts_with("qnm")
+        || key.starts_with("qa")
+        || key.contains("dspacing")
+        || key.contains("timeofflight")
+        || matches!(key.as_str(), "x" | "y" | "z" | "time");
+    if radians || (!is_angle && other) {
         return Err(Error::parse(format!(
             "{format}: axis {value:?} is not 2theta in degrees"
         )));
@@ -295,6 +372,7 @@ pub(crate) fn parse_ras(bytes: &[u8], index: usize) -> Result<ParsedPattern, Err
     let mut current = 0;
     let mut active = false;
     let mut axis = String::new();
+    let mut unit = String::new();
     let mut count = None;
     let mut x = Vec::new();
     let mut y = Vec::new();
@@ -302,6 +380,7 @@ pub(crate) fn parse_ras(bytes: &[u8], index: usize) -> Result<ParsedPattern, Err
         match line {
             "*RAS_HEADER_START" => {
                 axis.clear();
+                unit.clear();
                 count = None;
             }
             "*RAS_INT_START" => {
@@ -311,6 +390,17 @@ pub(crate) fn parse_ras(bytes: &[u8], index: usize) -> Result<ParsedPattern, Err
                 active = true;
                 if current == index {
                     check_axis(&axis, "RAS")?;
+                    check_axis(&unit, "RAS")?;
+                    let compact = unit.split_whitespace().collect::<String>();
+                    if compact.starts_with("1/")
+                        || compact.starts_with('/')
+                        || compact.ends_with("-1")
+                        || compact.ends_with("⁻¹")
+                    {
+                        return Err(Error::parse(format!(
+                            "RAS: reciprocal unit {unit:?} is not degrees"
+                        )));
+                    }
                 }
             }
             "*RAS_INT_END" => {
@@ -342,6 +432,9 @@ pub(crate) fn parse_ras(bytes: &[u8], index: usize) -> Result<ParsedPattern, Err
                     let value = value.trim().trim_matches('"');
                     if key == "*MEAS_SCAN_AXIS_X" {
                         axis = value.to_owned();
+                    }
+                    if key == "*MEAS_SCAN_UNIT_X" {
+                        unit = value.to_owned();
                     }
                     if key == "*MEAS_DATA_COUNT" {
                         count = Some(
@@ -403,7 +496,9 @@ pub(crate) fn parse_uxd(bytes: &[u8], index: usize) -> Result<ParsedPattern, Err
                     x.push(a);
                     y.push(b);
                 } else {
-                    y.extend(fields(line).map(number).collect::<Result<Vec<_>, _>>()?);
+                    // Counts can wrap onto the next line after a comma.
+                    let values = line.strip_suffix(',').unwrap_or(line);
+                    y.extend(fields(values).map(number).collect::<Result<Vec<_>, _>>()?);
                 }
             }
         }
@@ -439,26 +534,8 @@ pub(crate) fn parse_chi(bytes: &[u8]) -> Result<ParsedPattern, Error> {
         .ok_or_else(|| Error::parse("CHI: missing four-line header"))?;
     let label = lines
         .next()
-        .ok_or_else(|| Error::parse("CHI: missing x axis label"))?
-        .to_lowercase();
-    let key = axis_key(&label);
-    let is_angle =
-        key.contains("2theta") || key.contains("2th") || key.contains("tth") || key.contains('θ');
-    let words: Vec<&str> = label
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|s| !s.is_empty())
-        .collect();
-    let is_other = words
-        .iter()
-        .any(|w| matches!(*w, "q" | "d" | "radial" | "pixel" | "channel"))
-        || key.starts_with("qnm")
-        || key.starts_with("qa")
-        || key.contains("dspacing");
-    if (!is_angle && is_other) || label.contains("radian") || label.contains("(rad)") {
-        return Err(Error::parse(format!(
-            "CHI: x axis {label:?} is not 2theta in degrees"
-        )));
-    }
+        .ok_or_else(|| Error::parse("CHI: missing x axis label"))?;
+    check_axis(label, "CHI")?;
     lines
         .next()
         .ok_or_else(|| Error::parse("CHI: missing intensity label"))?;
@@ -697,7 +774,9 @@ pub(crate) fn parse_pdcif(bytes: &[u8], block: Option<&str>) -> Result<ParsedPat
                     .step_by(tags.len())
                     .map(|j| tokens[j].value)
                     .collect();
-                if block.columns.insert(tag.clone(), col).is_some() {
+                if block.scalars.contains_key(tag)
+                    || block.columns.insert(tag.clone(), col).is_some()
+                {
                     return Err(Error::parse(format!("pdCIF: duplicate loop tag {tag}")));
                 }
             }
@@ -708,6 +787,9 @@ pub(crate) fn parse_pdcif(bytes: &[u8], block: Option<&str>) -> Result<ParsedPat
             i += 1;
             if i == tokens.len() || tokens[i].is_control() {
                 return Err(Error::parse(format!("pdCIF: missing value for {key}")));
+            }
+            if block.columns.contains_key(&key) || block.scalars.contains_key(&key) {
+                return Err(Error::parse(format!("pdCIF: duplicate tag {key}")));
             }
             block.scalars.insert(key, tokens[i].value);
             i += 1;
