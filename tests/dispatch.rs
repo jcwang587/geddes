@@ -27,6 +27,20 @@ fn content_wins_over_misleading_extensions() {
 }
 
 #[test]
+fn uppercase_pdcif_with_a_text_extension_preserves_block_selection() {
+    let text = b"DATA_A\nLOOP_\n_PD_MEAS_2THETA_SCAN\n_PD_MEAS_COUNTS_TOTAL\n10 4\n11 9\n\
+        DATA_B\nLOOP_\n_PD_MEAS_2THETA_SCAN\n_PD_MEAS_COUNTS_TOTAL\n20 14\n21 19\n";
+    assert_eq!(read_bytes(text, "data.xy").unwrap().x, [10., 11.]);
+    let options = ReadOptions {
+        index: 0,
+        block: Some("B".into()),
+    };
+    let p = read_bytes_with_options(text, "data.xy", &options).unwrap();
+    assert_eq!(p.x, [20., 21.]);
+    assert_eq!(p.y, [14., 19.]);
+}
+
+#[test]
 fn a_chi_shaped_ascii_header_does_not_claim_a_false_point_count() {
     let bytes = b"title\n2theta\nintensity\n5\n10 1\n11 2\n";
     assert_eq!(read_bytes(bytes, "a.xy").unwrap().x, [10., 11.]);

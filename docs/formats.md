@@ -25,7 +25,12 @@ for examples.
 - **Text encoding:** UTF-8 accepts an optional byte-order mark; UTF-16 requires
   one. Lines end with LF or CRLF, or with CR alone throughout a file. A
   trailing DOS end-of-file marker (Ctrl-Z) is ignored. ASCII files can include
-  common comment lines and prose headers.
+  common comment lines and prose headers. A single empty leading CSV column
+  is allowed when present on every data row and consistent with any explicit
+  position and intensity column header. Completely blank CSV rows are ignored.
+  Once the data start, each
+  non-comment row must have a numeric position and intensity. An empty
+  intensity is an error even if the next column contains a number.
 - **Intensity:** Stored units are retained, including cps. XRDML raw counts are
   multiplied by supplied attenuation factors; reported XRDML intensities and
   BRML values remain unchanged. See

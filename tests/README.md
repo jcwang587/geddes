@@ -17,6 +17,15 @@ cargo test --test text_formats
 cargo test --test bruker_formats
 ```
 
+Formatting and lints are checked for the library and the Node binding:
+
+```sh
+cargo fmt --all --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo fmt --manifest-path node/Cargo.toml --check
+cargo clippy --manifest-path node/Cargo.toml --all-targets -- -D warnings
+```
+
 The [shared fixture manifest](data/formats/manifest.json) identifies source
 files, expected point counts, scan/block selections, tolerances and full-array
 CSV references. These references test every x and y value rather than only
@@ -36,6 +45,14 @@ python -m pytest tests/test_python.py -q
 Python tests cover path and byte loading, the two-argument
 `geddes.Pattern(x, y)` constructor, selections, errors, and the absence of `e`.
 Rebuild the extension after changing Rust source before testing Python.
+
+The type stubs in [geddes.pyi](../geddes.pyi) must match the built module.
+mypy's stubtest compares them:
+
+```sh
+python -m pip install mypy
+python -m mypy.stubtest geddes --allowlist tests/stubtest-allowlist.txt
+```
 
 ## Node.js
 
@@ -65,8 +82,8 @@ pull requests to `main` and `dev`, and before release tagging.
 
 | Package | Installation checks |
 |---|---|
-| Rust | Package, compile, and test the unpacked crate on Linux, macOS, and Windows |
-| Python | Build one abi3 wheel on each of the five supported OS/architecture targets and install it with Python 3.11 and 3.15; also build and install the source distribution |
+| Rust | Check formatting and lints, then package, compile, and test the unpacked crate on Linux, macOS, and Windows |
+| Python | Build one abi3 wheel on each of the five supported OS/architecture targets, install it with Python 3.11 and 3.15 and check its type stubs; also build and install the source distribution |
 | Node.js | Install npm tarballs on all five supported OS/architecture targets with Node 20 and 26 |
 
 Python and Node checks use fresh environments outside the checkout and run the
