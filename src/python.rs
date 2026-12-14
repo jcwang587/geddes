@@ -1,11 +1,14 @@
 use crate::{read_bytes_with_options, read_with_options, Error, Pattern, ReadOptions};
-use pyo3::exceptions::{PyIOError, PyValueError};
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
+use std::path::PathBuf;
 
+/// I/O failures become the `OSError` subclass Python raises for them, such as
+/// `FileNotFoundError`. Every other failure becomes `ValueError`.
 fn to_py_err(err: Error) -> PyErr {
     match err {
-        Error::Io(err) => PyIOError::new_err(err.to_string()),
+        Error::Io(err) => err.into(),
         other => PyValueError::new_err(other.to_string()),
     }
 }
@@ -20,7 +23,7 @@ impl Pattern {
 
 /// Load one XRD pattern as x (2theta degrees) and y (intensity).
 #[pyfunction(signature = (path, *, index=0, block=None))]
-fn read(py: Python<'_>, path: &str, index: usize, block: Option<String>) -> PyResult<Pattern> {
+fn read(py: Python<'_>, path: PathBuf, index: usize, block: Option<String>) -> PyResult<Pattern> {
     let options = ReadOptions { index, block };
     // Reading uses no Python objects, so other Python threads can run meanwhile.
     py.detach(|| read_with_options(path, &options))

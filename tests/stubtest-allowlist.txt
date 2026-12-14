@@ -1,0 +1,3 @@
+# The compiled extension module, which the package re-exports and the
+# package stub describes.
+geddes\.geddes

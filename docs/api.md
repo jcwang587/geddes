@@ -18,17 +18,20 @@ geddes.read_bytes(data, filename, *, index=0, block=None)
 geddes.Pattern(x, y)
 ```
 
-`path` and `filename` are strings; `data` is `bytes`. Pass `str(path)` for a path
-object. `index` is a nonnegative integer and `block` is a string or `None`.
-The returned pattern exposes `x` and `y` as Python lists.
+`path` is a string or a path object such as `pathlib.Path`. `filename` is a
+string and `data` is `bytes`. `index` is a nonnegative integer and `block` is
+a string or `None`. The returned pattern exposes `x` and `y` as Python lists.
 
 **Validation:** The constructor accepts two numeric sequences and requires
 finite values with strictly increasing x.
 
-**Errors:** File I/O failures raise `OSError`; format, parsing, and validation
-failures raise `ValueError`. Invalid argument types can raise `TypeError`.
+**Errors:** File I/O failures raise `OSError`, as the subclass Python uses for
+the failure, such as `FileNotFoundError` for a missing file. Format, parsing,
+and validation failures raise `ValueError`. Invalid argument types can raise
+`TypeError`.
 
-`geddes.__version__` gives the installed version.
+`geddes.__version__` gives the installed version. The package includes type
+stubs, so editors and type checkers know these signatures.
 
 ## Rust
 

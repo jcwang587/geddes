@@ -30,7 +30,12 @@ pub struct Pattern {
 
 impl Pattern {
     /// Construct a nonempty pattern with equal array lengths, finite values,
-    /// and strictly increasing x. Returns a parse error if validation fails.
+    /// and strictly increasing x.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Parse`] when the arrays differ in length, are empty, hold a
+    /// value that is not finite, or x does not strictly increase.
     pub fn new(x: Vec<f64>, y: Vec<f64>) -> Result<Self, Error> {
         if x.len() != y.len() {
             return Err(Error::parse("x and y must have the same length"));
@@ -69,6 +74,14 @@ pub struct ReadOptions {
 }
 
 /// Load the first pattern in a file, detecting its content before its suffix.
+///
+/// # Errors
+///
+/// [`Error::Io`] when the file cannot be read, otherwise as
+/// [`read_bytes_with_options`].
+///
+/// # Examples
+///
 /// ```no_run
 /// let pattern = geddes::read("sample.xrdml")?;
 /// println!("{} points", pattern.x.len());
@@ -79,19 +92,61 @@ pub fn read<P: AsRef<Path>>(path: P) -> Result<Pattern, Error> {
 }
 
 /// Load one selected pattern from a file.
+///
+/// # Errors
+///
+/// [`Error::Io`] when the file cannot be read, otherwise as
+/// [`read_bytes_with_options`].
+///
+/// # Examples
+///
+/// ```no_run
+/// use geddes::ReadOptions;
+///
+/// // The second scan of a measurement.
+/// let options = ReadOptions { index: 1, ..ReadOptions::default() };
+/// let pattern = geddes::read_with_options("measurement.rasx", &options)?;
+/// # Ok::<(), geddes::Error>(())
+/// ```
 pub fn read_with_options<P: AsRef<Path>>(path: P, options: &ReadOptions) -> Result<Pattern, Error> {
     let path = path.as_ref();
     let bytes = std::fs::read(path)?;
-    read_bytes_with_options(&bytes, path.to_str().unwrap_or(""), options)
+    // Only the file name's extension is a hint, so a folder whose name is not
+    // UTF-8 does not hide it.
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy())
+        .unwrap_or_default();
+    read_bytes_with_options(&bytes, &name, options)
 }
 
 /// Load from a seekable stream. `filename` is a hint when content is ambiguous.
+///
+/// # Errors
+///
+/// [`Error::Io`] when the stream cannot be read, otherwise as
+/// [`read_bytes_with_options`].
+///
+/// # Examples
+///
+/// ```
+/// use std::io::Cursor;
+///
+/// let pattern = geddes::from_reader(Cursor::new(b"10 4\n11 9\n12 16\n"), "sample.xy")?;
+/// assert_eq!(pattern.y, [4.0, 9.0, 16.0]);
+/// # Ok::<(), geddes::Error>(())
+/// ```
 pub fn from_reader<R: Read + Seek>(reader: R, filename: &str) -> Result<Pattern, Error> {
     from_reader_with_options(reader, filename, &ReadOptions::default())
 }
 
 /// Load one selected pattern from a stream's current position to its end.
 /// `filename` is a format hint and is not opened.
+///
+/// # Errors
+///
+/// [`Error::Io`] when the stream cannot be read, otherwise as
+/// [`read_bytes_with_options`].
 pub fn from_reader_with_options<R: Read + Seek>(
     mut reader: R,
     filename: &str,
@@ -103,12 +158,33 @@ pub fn from_reader_with_options<R: Read + Seek>(
 }
 
 /// Load bytes without opening a file. Extra columns, including uncertainties, are ignored.
+///
+/// # Errors
+///
+/// As [`read_bytes_with_options`].
+///
+/// # Examples
+///
+/// ```
+/// let pattern = geddes::read_bytes(b"10 4\n11 9\n12 16\n", "sample.xy")?;
+/// assert_eq!(pattern.x, [10.0, 11.0, 12.0]);
+/// # Ok::<(), geddes::Error>(())
+/// ```
 pub fn read_bytes<B: AsRef<[u8]>>(bytes: B, filename: &str) -> Result<Pattern, Error> {
     read_bytes_with_options(bytes, filename, &ReadOptions::default())
 }
 
 /// Load one selected pattern from complete file bytes, using `filename` as a
 /// format hint. Strictly descending positions and intensities are reversed together.
+///
+/// # Errors
+///
+/// - [`Error::UnknownFormat`] when no reader recognizes the content.
+/// - [`Error::Parse`] when the content is not a valid pattern of its format,
+///   or `options` selects a pattern the file does not have.
+/// - [`Error::Zip`] when an archive format cannot be opened,
+///   [`Error::FileNotFoundInArchive`] when it lacks a member its format
+///   needs, and [`Error::Io`] when a member cannot be decompressed.
 pub fn read_bytes_with_options<B: AsRef<[u8]>>(
     bytes: B,
     filename: &str,
