@@ -28,6 +28,28 @@ def version(tag):
     return (int(major), int(minor), int(patch), stage or "stable", int(number or 0))
 
 
+def release_flag(tag):
+    """Keep a delayed stable release from displacing a newer published version."""
+    current = version(tag)
+    if "-" in tag:
+        return "--prerelease"
+    published = subprocess.check_output(
+        [
+            "gh",
+            "api",
+            "--paginate",
+            "repos/{owner}/{repo}/releases?per_page=100",
+            "--jq",
+            ".[] | select(.draft == false and .prerelease == false) | .tag_name",
+        ],
+        encoding="utf-8",
+    )
+    for other in published.splitlines():
+        if TAG.fullmatch(other) and version(other) > current:
+            return "--latest=false"
+    return "--latest=true"
+
+
 def previous(tag, tags):
     current = version(tag)
     candidates = {}

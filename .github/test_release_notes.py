@@ -8,6 +8,16 @@ CHANGES = "### Changes\n\n- Fixed a parsing error."
 
 
 class ReleaseNotesTests(unittest.TestCase):
+    @patch("release_notes.subprocess.check_output")
+    def test_release_status(self, releases):
+        self.assertEqual(notes.release_flag("v1.3.0-beta.1"), "--prerelease")
+        releases.assert_not_called()
+        releases.return_value = ""
+        self.assertEqual(notes.release_flag("v1.0.0"), "--latest=true")
+        releases.return_value = "v1.2.10\nv1.2.0\n"
+        self.assertEqual(notes.release_flag("v1.2.9"), "--latest=false")
+        self.assertEqual(notes.release_flag("v1.3.0"), "--latest=true")
+
     def test_summary(self):
         for text in [
             CHANGES,
